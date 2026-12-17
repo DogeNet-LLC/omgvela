@@ -84,7 +84,7 @@ func (m Manager) Uninstall(ctx context.Context, purge bool) error {
 	if err := m.do(ctx, adapter.uninstall); err != nil && !(purge && errors.Is(err, ErrUnsupported)) {
 		return err
 	}
-	return m.cleanup(purge)
+	return m.cleanup(ctx, purge)
 }
 
 func (m Manager) do(ctx context.Context, op func(adapter, context.Context) error) error {

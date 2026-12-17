@@ -117,6 +117,14 @@ func TestProbeCooldownToast(t *testing.T) {
 	}
 }
 
+func TestBusyErrorToast(t *testing.T) {
+	m := fixture(t, i18n.ZhCN, 80, 24)
+	m.Update(result{path: "service", err: control.ErrBusy})
+	if !strings.Contains(view(m), m.cat.Err.Busy) {
+		t.Fatal(view(m))
+	}
+}
+
 func TestLingerCommandAt80Columns(t *testing.T) {
 	for _, l := range i18n.Locales {
 		m := fixture(t, l, 80, 24)

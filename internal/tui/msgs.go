@@ -87,6 +87,8 @@ func (m *Model) handle(r result) tea.Cmd {
 		text := m.cat.HTTPError(int(code))
 		if errors.Is(r.err, control.ErrUnavailable) {
 			text = m.cat.Err.Unavailable
+		} else if errors.Is(r.err, control.ErrBusy) {
+			text = m.cat.Err.Busy
 		}
 		switch code {
 		case 404:

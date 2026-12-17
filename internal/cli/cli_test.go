@@ -265,3 +265,12 @@ func TestLaunch(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceBusyError(t *testing.T) {
+	h := &host{service: func(control.ServiceOp) (string, error) { return "", control.ErrBusy }}
+	e := env(h)
+	_, msg := invoke(t, e, 1, "service uninstall")
+	if msg != e.Cat.Err.Busy+"\n" {
+		t.Fatalf("got %q, want %q", msg, e.Cat.Err.Busy+"\n")
+	}
+}

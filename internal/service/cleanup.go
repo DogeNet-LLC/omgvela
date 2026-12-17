@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,9 +10,38 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DogeNet-LLC/omgvela/internal/control"
 	"github.com/DogeNet-LLC/omgvela/internal/paths"
 	"github.com/DogeNet-LLC/omgvela/internal/settings"
 )
+
+var lockRetryWait = 5 * time.Second
+
+// lockDaemon acquires daemon.lock before removing installed binaries, retrying
+// briefly while a just-stopped daemon finishes releasing its file descriptor.
+func lockDaemon(ctx context.Context, path string) (*os.File, error) {
+	deadline := time.Now().Add(lockRetryWait)
+	for {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return nil, nil
+		}
+		f, err := settings.Lock(path)
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, settings.ErrLocked) {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			return nil, control.ErrBusy
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
 
 // removeFile retries because Windows refuses to delete an image a process
 // still runs, and the supervisor outlives the daemon's control socket briefly.
@@ -65,7 +96,7 @@ func cleanBin(dir string) error {
 }
 
 // cleanup removes only files Vela owns: a custom data directory can hold others.
-func (m Manager) cleanup(purge bool) error {
+func (m Manager) cleanup(ctx context.Context, purge bool) error {
 	dir := m.Paths.Data
 	if dir == "" {
 		return settings.ErrPermissions
@@ -87,8 +118,9 @@ func (m Manager) cleanup(purge bool) error {
 	}
 	lock := filepath.Join(dir, "run", "daemon.lock")
 	var held *os.File
-	if _, err := os.Lstat(lock); !m.System && !os.IsNotExist(err) {
-		held, err = settings.Lock(lock)
+	if !m.System {
+		var err error
+		held, err = lockDaemon(ctx, lock)
 		if err != nil {
 			return err
 		}

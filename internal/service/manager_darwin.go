@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/DogeNet-LLC/omgvela/internal/control"
 )
@@ -69,7 +70,38 @@ func (a adapter) start(ctx context.Context) error {
 	return launchctl(ctx, "bootstrap", a.domain, a.file)
 }
 
-func (a adapter) stop(ctx context.Context) error    { return launchctl(ctx, "bootout", a.id) }
+func (a adapter) daemon() control.Client { return control.Client{Paths: a.m.Paths} }
+
+// waitStopped waits for launchd to finish unloading the job and for any
+// service daemon to finish draining and close its control socket.
+func (a adapter) waitStopped(ctx context.Context) {
+	waitCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	d := a.daemon()
+	for {
+		if waitCtx.Err() != nil {
+			return
+		}
+		h, err := d.Hello(waitCtx)
+		if !(err == nil && h.Mode == control.ModeService) && !a.loaded(waitCtx) {
+			return
+		}
+		select {
+		case <-waitCtx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (a adapter) stop(ctx context.Context) error {
+	if err := launchctl(ctx, "bootout", a.id); err != nil {
+		return err
+	}
+	a.waitStopped(ctx)
+	return nil
+}
+
 func (a adapter) restart(ctx context.Context) error { return launchctl(ctx, "kickstart", "-k", a.id) }
 
 func (a adapter) uninstall(ctx context.Context) error {
@@ -77,10 +109,11 @@ func (a adapter) uninstall(ctx context.Context) error {
 		return nil
 	}
 	if a.loaded(ctx) {
-		if err := launchctl(ctx, "bootout", a.id); err != nil {
+		if err := launchctl(ctx, "bootout", a.id); err != nil && a.loaded(ctx) {
 			return err
 		}
 	}
+	a.waitStopped(ctx)
 	if err := os.Remove(a.file); err != nil && !os.IsNotExist(err) {
 		return err
 	}

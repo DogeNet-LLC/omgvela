@@ -79,6 +79,8 @@ func (e Env) fail(err error) int {
 		fmt.Fprintln(e.Err, e.Cat.DoctorMessage("settings_override_invalid", map[string]string{"names": override.Name}))
 	case errors.Is(err, control.ErrUnavailable):
 		fmt.Fprintln(e.Err, e.Cat.Err.Unavailable)
+	case errors.Is(err, control.ErrBusy):
+		fmt.Fprintln(e.Err, e.Cat.Err.Busy)
 	case errors.Is(err, control.ErrSettings):
 		fmt.Fprintln(e.Err, e.Cat.Err.Settings)
 	case errors.Is(err, control.ErrPermissions):

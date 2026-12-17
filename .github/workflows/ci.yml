@@ -1,0 +1,56 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+permissions:
+  contents: read
+# Jobs run only on the organization's self-hosted runners, which are Linux
+# containers: Windows and macOS code is type-checked here but not executed.
+jobs:
+  test:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use self-hosted runners only
+        run: |
+          if grep -nE '^\s*runs-on:' .github/workflows/*.y*ml | grep -vE 'runs-on: self-hosted$'; then
+            echo "::error::every job needs 'runs-on: self-hosted'"; exit 1
+          fi
+          if grep -nE 'uses:\s*[^.[:space:]][^[:space:]]*/\.github/workflows/' .github/workflows/*.y*ml; then
+            echo "::error::call reusable workflows from ./.github/workflows only"; exit 1
+          fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          go mod verify
+          for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go vet ./...
+          done
+          CGO_ENABLED=0 go build ./...
+          CGO_ENABLED=1 go test -p 1 -race -count=1 ./...
+          go run ./cmd/omgvela version --json
+          node --test
+  cross:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          command -v zip || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zip; }
+          bash scripts/build.sh && node scripts/stage-npm.mjs

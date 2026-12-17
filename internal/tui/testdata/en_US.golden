@@ -1,0 +1,24 @@
+ ◈ Vela  1.0.0  ● Connected  r128 · 12s  service                         en_US 
+[1 Overview] 2 Activity  3 Endpoints  4 Settings  5 Service  6 Diagnostics     
+ ! This version is no longer supported              npx omgvela@latest  +5 more
+╭─ Connection ────────────────────────────────────────────────────────────────╮
+│ https://local.example.test/v1                         [c] copy URL  [s] 1/5 │
+│ OpenAI ▸ export OPENAI_BASE_URL=https://local.example.test/v1               │
+╰─────────────────────────────────────────────────────────────────────────────╯
+╭─ Active ────────╮ ╭─ Requests ──────╮ ╭─ Best latency ──╮ ╭─ Top upload ────╮
+│ 2 HTTP · 1 WS   │ │ 1284 · 99.2%    │ │ 38 ms ▂▅▂█▁▃    │ │ 86.4 Mbps       │
+╰─────────────────╯ ╰─────────────────╯ ╰─────────────────╯ ╰─────────────────╯
+╭─ Routing ───────────────────────────────────────────────────────────────────╮
+│ SIZE           PRIMARY                   EST      SINCE    REASON           │
+│ S Small <64K   ◆ 東京                    142 ms   1m 0s    faster route     │
+│ M Medium       Север                     388 ms   1m 0s    faster route     │
+│ L Large ≥1M    ◆ west.example.test       2.10 s   1m 0s    faster route     │
+╰─────────────────────────────────────────────────────────────────────────────╯
+                                                                               
+ Key rejected · private: 3   Listening local.example.test:22333                
+ Config r128 · 12s                                                             
+                                                                               
+                                                                               
+                                                                               
+                                                                               
+ c copy URL  y copy snippet  s next snippet  tab next  ? help  q quit          

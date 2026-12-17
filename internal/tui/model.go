@@ -66,7 +66,7 @@ func (m *Model) fast() bool {
 }
 
 func (m *Model) spin() tea.Cmd {
-	visible := m.status.Probe.Active || m.welcoming && !m.ready() || m.page().busy
+	visible := m.status.Probe.Active || m.status.Probe.Pending || (m.welcoming && (!m.probed() || !m.ready())) || m.page().busy
 	if m.spinning || !visible {
 		return nil
 	}

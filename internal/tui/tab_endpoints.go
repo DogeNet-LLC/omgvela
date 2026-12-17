@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -60,9 +61,9 @@ func (m *Model) epDetail(e control.Endpoint, w int) []string {
 	if !e.LastProbe.IsZero() {
 		probed = c.Probed + " " + e.LastProbe.Local().Format("15:04:05")
 	}
-	est := c.Estimate
+	var estimates [3]string
 	for i, t := range e.Estimate {
-		est += "   " + string("SML"[i]) + " " + ms(int64(t))
+		estimates[i] = string("SML"[i]) + " " + strings.ReplaceAll(ms(int64(t)), " ", "")
 	}
 	body := wrap(meta+" · "+probed, w-4)
 	if len(e.History) > 0 {
@@ -70,7 +71,13 @@ func (m *Model) epDetail(e control.Endpoint, w int) []string {
 		s := c.Trend + " " + m.accent.Render(m.spark(a)) + "  " + fmt.Sprintf(c.TrendRangeF, fmt.Sprintf("%.0f", slices.Min(a)), fmt.Sprintf("%.0f ms", slices.Max(a)), len(a))
 		body = append(body, wrap(s, w-4)...)
 	}
-	body = append(body, wrap(est, w-4)...)
+	est := strings.Join(estimates[:], "  ")
+	if width(c.Estimate+"  "+est) <= w-4 {
+		est = c.Estimate + "  " + est
+	} else {
+		body = append(body, c.Estimate)
+	}
+	body = append(body, est)
 	body = append(body, wrap(c.Formula, w-4)...)
 	if e.Breaker == control.BreakerOpen {
 		body = append(body, m.warn.Render(fmt.Sprintf(c.RetryInF, fmt.Sprint(e.RetryIn)+"s")))
@@ -81,16 +88,26 @@ func (m *Model) epDetail(e control.Endpoint, w int) []string {
 func (m *Model) endpoints(w, h int) []string {
 	a, pos := m.sorted()
 	c, p := m.cat.Endpoints, m.status.Probe
-	banner := ""
-	if p.Active {
-		banner = m.spinner(m.frameID) + " " + fmt.Sprintf(c.ProbingF, clean(m.cat.Phase(p.Phase)), p.Completed, p.Total)
-	} else if p.Pending {
-		banner = c.Queued
-	}
 	sort := fmt.Sprintf(c.SortF, []string{c.SortDefault, c.ColRTT, "Mbps", c.ColFail}[m.sortBy])
 	left := w
 	if m.wide() {
 		left -= 41
+	}
+	banner := ""
+	if p.Active {
+		phase := clean(m.cat.Phase(p.Phase))
+		label := fmt.Sprintf(c.ProbingF, phase, p.Completed, p.Total)
+		pct := p.PhasePercent()
+		percent := fmt.Sprintf("%3d%%", pct)
+		// Leave space for the sort control even on the smallest dashboard.
+		available := left - width(sort) - width(percent) - 7
+		if width(label)+14 > available {
+			label = fmt.Sprintf("%s %d/%d", phase, p.Completed, p.Total)
+		}
+		n := clamp(available-width(label), 4, 14)
+		banner = m.spinner(m.frameID) + " " + label + " " + m.probeBar(pct, n) + " " + percent
+	} else if p.Pending {
+		banner = c.Queued
 	}
 	out := []string{spread(" "+banner, sort, left)}
 	headers := []string{c.ColEndpoint, c.ColRTT, "Mbps", c.ColStall, c.ColFail, c.ColState, c.ColPrimary}

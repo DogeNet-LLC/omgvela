@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,11 +53,13 @@ type Switch struct {
 const confirmation = 5 * time.Second
 
 type sticky struct {
-	id      core.EndpointID
-	since   time.Time
-	outside time.Time // when the primary was first seen outside the band
-	share   float64
-	weights map[core.EndpointID]int
+	id               core.EndpointID
+	provisional      bool
+	provisionalSince time.Time // first blind draw, unchanged by mid-ping switches
+	since            time.Time
+	outside          time.Time // when the primary was first seen outside the band
+	share            float64
+	weights          map[core.EndpointID]int
 }
 
 type Router struct {
@@ -188,7 +191,7 @@ func (r *Router) Build(cfg core.Config, ss stats.Snapshots) {
 		for _, ep := range candidates[:count] {
 			t.Membership[ep.ID] += string("SML"[i])
 		}
-		primary := r.choose(Bucket(i), candidates, count, cfg.Routing)
+		primary := r.choose(Bucket(i), candidates, count, &cfg, ss)
 		p := make(Plan, 0, len(healthy)+len(other)+len(open))
 		if primary >= 0 {
 			p = append(p, candidates[primary])
@@ -210,8 +213,26 @@ func (r *Router) Build(cfg core.Config, ss stats.Snapshots) {
 	r.table.Store(t)
 }
 
-func (r *Router) choose(b Bucket, candidates Plan, n int, cfg core.Routing) int {
+func bootstrapReplaced(prev, leader core.EndpointID, endpoints []core.Endpoint) bool {
+	return strings.HasPrefix(string(prev), "bootstrap-") &&
+		!strings.HasPrefix(string(leader), "bootstrap-") &&
+		!slices.ContainsFunc(endpoints, func(ep core.Endpoint) bool { return ep.ID == prev })
+}
+
+func (r *Router) choose(b Bucket, candidates Plan, n int, cfg *core.Config, ss stats.Snapshots) int {
+	// RTT alone can be a local proxy's TCP handshake; medium and large buckets
+	// also depend on measured uplink before retiring a blind startup pick.
+	pingMeasured := func(id core.EndpointID) bool { return ss.Get(id).BaseRTT > 0 }
+	measured := func(id core.EndpointID) bool {
+		v := ss.Get(id)
+		return v.BaseRTT > 0 && (b == BucketS || v.Uplink > 0)
+	}
 	s := &r.choices[b]
+	now := time.Now()
+	dwell := time.Duration(cfg.Routing.MinDwellSeconds) * time.Second
+	if s.provisional && now.Sub(s.provisionalSince) >= dwell {
+		s.provisional = false
+	}
 	prev := s.id
 	idx := -1
 	total := 0
@@ -229,15 +250,20 @@ func (r *Router) choose(b Bucket, candidates Plan, n int, cfg core.Routing) int 
 	switch {
 	case n == 0:
 		reason = "unavailable"
-	case prev == "":
+	case prev == "" || (idx < 0 && bootstrapReplaced(prev, candidates[0].ID, cfg.Endpoints)):
+		// A fetched configuration gets its own window after bootstrap.
+		s.provisional = false
 		reason = "initial"
 	case idx < 0:
 		reason = "ineligible"
+	case idx >= n && s.provisional && pingMeasured(candidates[0].ID):
+		// Allow each new leader through as concurrent pings and uploads finish.
+		reason = "out_of_band"
 	case idx >= n:
 		if s.outside.IsZero() {
-			s.outside = time.Now()
+			s.outside = now
 		}
-		if time.Since(s.outside) >= time.Duration(cfg.SwitchConfirmations-1)*confirmation && time.Since(s.since) >= time.Duration(cfg.MinDwellSeconds)*time.Second {
+		if now.Sub(s.outside) >= time.Duration(cfg.Routing.SwitchConfirmations-1)*confirmation && now.Sub(s.since) >= dwell {
 			reason = "out_of_band"
 		}
 	default:
@@ -270,7 +296,11 @@ func (r *Router) choose(b Bucket, candidates Plan, n int, cfg core.Routing) int 
 			s.id = candidates[idx].ID
 		}
 		if prev != s.id {
-			s.since = time.Now()
+			s.since = now
+			if !s.provisional && idx >= 0 && dwell > 0 && !measured(s.id) {
+				s.provisional = true
+				s.provisionalSince = now
+			}
 			r.last[b] = Switch{Bucket: b, From: prev, To: s.id, Reason: reason, At: s.since}
 			select {
 			case r.Events <- r.last[b]:
@@ -278,6 +308,11 @@ func (r *Router) choose(b Bucket, candidates Plan, n int, cfg core.Routing) int 
 			}
 		}
 		s.outside = time.Time{}
+	}
+	// The final ping can itself change the leader, so retire the bypass
+	// only after evaluating this build.
+	if s.provisional {
+		s.provisional = slices.ContainsFunc(candidates, func(ep core.Endpoint) bool { return !measured(ep.ID) })
 	}
 	if n > 0 && idx < n {
 		s.share = float64(weights[s.id]) / float64(total)

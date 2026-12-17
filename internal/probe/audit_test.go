@@ -62,7 +62,7 @@ func TestStreamStall(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 			fmt.Fprint(w, "event: done\ndata: {\"seq\":1,\"t_ms\":50}\n\n")
 		}()
-		stall, ok := readStream(r, core.Probe{SSEIntervalMs: 50, SSEFrames: 1})
+		stall, ok := readStream(r, core.Probe{SSEIntervalMs: 50, SSEFrames: 1}, nil)
 		if !ok || stall != .7 {
 			t.Fatal(stall, ok)
 		}

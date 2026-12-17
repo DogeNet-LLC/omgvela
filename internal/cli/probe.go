@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/DogeNet-LLC/omgvela/internal/control"
 )
@@ -125,10 +128,6 @@ func (e Env) probe(ctx context.Context, args []string) int {
 func (e Env) waitProbe(ctx context.Context, start time.Time, r *probeResult) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
-	spin := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-	if ascii() {
-		spin = []rune("|/-\\")
-	}
 	if e.Styled {
 		defer fmt.Fprint(e.Err, "\r"+strings.Repeat(" ", max(0, e.Width-1))+"\r")
 	}
@@ -151,9 +150,44 @@ func (e Env) waitProbe(ctx context.Context, start time.Time, r *probeResult) err
 			return nil
 		}
 		if e.Styled {
-			fmt.Fprint(e.Err, "\r"+cell(fmt.Sprintf("%c %s %d/%d", spin[i%len(spin)], safe(e.Cat.Phase(p.Phase)), p.Completed, p.Total), max(1, e.Width-1)))
+			fmt.Fprint(e.Err, "\r"+e.probeLine(p, i, start))
 		}
 	}
+}
+
+func (e Env) probeLine(p control.ProbeState, frame int, start time.Time) string {
+	spin, full, empty := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"), "█", "░"
+	plain := ascii()
+	if plain {
+		spin, full, empty = []rune("|/-\\"), "=", "-"
+	}
+	start = cmp.Or(p.PhaseStartedAt, p.StartedAt, start)
+	phase := safe(e.Cat.Phase(p.Phase))
+	if !p.Active && p.Pending {
+		phase = strings.TrimSuffix(e.Cat.Endpoints.Queued, "…")
+	}
+	head := fmt.Sprintf("%c %s", spin[frame%len(spin)], phase)
+	pct := p.PhasePercent()
+	tail := fmt.Sprintf(" %3d%%", pct)
+	if p.Total > 0 {
+		tail += fmt.Sprintf(" %d/%d", p.Completed, p.Total)
+	}
+	tail += " " + age(time.Since(start))
+	w := max(1, e.Width-1)
+	if n := min(20, w-ansi.StringWidth(head+tail)-1); n >= 5 {
+		offset, filled := 0, max(1, (pct*n+50)/100)
+		if pct == 0 {
+			filled = 3
+			offset = frame % (n - filled + 1)
+		}
+		bar := strings.Repeat(empty, offset) + strings.Repeat(full, filled) + strings.Repeat(empty, n-offset-filled)
+		head += " " + e.paint(bar, "accent")
+	}
+	line := cell(head+tail, w)
+	if plain {
+		line = strings.ReplaceAll(line, "…", ".")
+	}
+	return line
 }
 
 func (e Env) probeTable(rows []control.Endpoint) {

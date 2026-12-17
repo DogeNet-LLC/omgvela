@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DogeNet-LLC/omgvela/internal/core"
@@ -54,6 +55,8 @@ type Progress struct {
 	Active           bool
 	Phase, Scope     string
 	Completed, Total int
+	PhasePct         int       `json:"phasePct,omitempty"`
+	PhaseStartedAt   time.Time `json:"phaseStartedAt,omitzero"`
 	StartedAt        time.Time
 }
 
@@ -63,27 +66,46 @@ func (r *Runner) Progress() Progress {
 	if !r.progress.Active {
 		return Progress{Phase: "idle"}
 	}
-	return r.progress
+	p := r.progress
+	// Count frames without taking the progress lock on every stream read.
+	// The final "done" events can arrive after all probe frames.
+	if p.Phase == "sse" && p.Completed < p.Total && r.expectedFrames > 0 {
+		p.PhasePct = min(99, int(r.frames.Load()*100/r.expectedFrames))
+	}
+	return p
 }
 
-func (r *Runner) publish(p Progress) {
+func (r *Runner) publish(p Progress, framesPerStream int) {
 	r.mu.Lock()
 	r.progress = p
+	if p.Phase == "sse" {
+		r.frames.Store(0)
+		r.expectedFrames = int64(p.Total) * int64(max(1, framesPerStream))
+	}
 	r.mu.Unlock()
 }
 
 func (r *Runner) completed() {
 	r.mu.Lock()
-	r.progress.Completed++
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	p := &r.progress
+	if p.Total <= 0 {
+		return
+	}
+	p.Completed++
+	if p.Phase != "sse" || p.Completed == p.Total {
+		p.PhasePct = p.Completed * 100 / p.Total
+	}
 }
 
 type Runner struct {
-	progress Progress
-	Pool     *pool.Pool
-	Stats    *stats.Book
-	Config   func() core.Config
-	Busy     func() bool
+	progress       Progress
+	frames         atomic.Int64
+	expectedFrames int64
+	Pool           *pool.Pool
+	Stats          *stats.Book
+	Config         func() core.Config
+	Busy           func() bool
 	// Measured receives a value, without blocking the run, after each phase
 	// that records measurements.
 	Measured chan<- struct{}
@@ -241,7 +263,7 @@ func (r *Runner) one(ctx context.Context, ep core.Endpoint, c core.Probe, k Kind
 		if !strings.EqualFold(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]), "text/event-stream") {
 			return
 		}
-		s.stall, s.ok = readStream(resp.Body, c)
+		s.stall, s.ok = readStream(resp.Body, c, func() { r.frames.Add(1) })
 		complete = s.ok
 		if !s.ok && parent.Err() == nil {
 			r.Stats.Observe(ep.ID, stats.Unanswered)
@@ -266,7 +288,7 @@ func (r *Runner) one(ctx context.Context, ep core.Endpoint, c core.Probe, k Kind
 	return
 }
 
-func readStream(reader io.Reader, c core.Probe) (float64, bool) {
+func readStream(reader io.Reader, c core.Probe, onFrame func()) (float64, bool) {
 	scan := bufio.NewScanner(io.LimitReader(reader, 2<<20))
 	var start, last time.Time
 	var stalled time.Duration
@@ -303,6 +325,9 @@ func readStream(reader io.Reader, c core.Probe) (float64, bool) {
 			done = true
 		} else if event == "probe" && seq < c.SSEFrames {
 			seq++
+			if onFrame != nil {
+				onFrame()
+			}
 		} else {
 			return 0, false
 		}
@@ -351,11 +376,11 @@ func (r *Runner) Run(ctx context.Context, scope Scope, ids []core.EndpointID, to
 	}
 	started := time.Now()
 	publish := func(phase string, n int) {
-		r.publish(Progress{Active: true, Phase: phase, Scope: scope.String(), StartedAt: started, Total: n})
+		r.publish(Progress{Active: true, Phase: phase, Scope: scope.String(), StartedAt: started, PhaseStartedAt: time.Now(), Total: n}, c.Probe.SSEFrames)
 	}
 	if scope != Recovery {
 		publish("ping", len(list))
-		defer r.publish(Progress{})
+		defer r.publish(Progress{}, 0)
 	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
@@ -419,6 +444,10 @@ func (r *Runner) Run(ctx context.Context, scope Scope, ids []core.EndpointID, to
 		}
 	}
 	stop()
+	if ctx.Err() != nil {
+		return
+	}
+	r.measured()
 	publish("sse", len(selected))
 	// Warm all leases first, so DNS and TLS latency cannot skew the barrier.
 	var pending sync.WaitGroup

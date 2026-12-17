@@ -42,7 +42,10 @@ func TestTelemetryCompatibility(t *testing.T) {
 		t.Fatal(rr.Code)
 	}
 	now := time.Now().UTC()
-	st.Probe = ProbeState{Active: true, StartedAt: now, FinishedAt: now, Phase: "ping", Cooldown: 42}
+	if b, err := json.Marshal(ProbeState{}); err != nil || strings.Contains(string(b), "phasePct") || strings.Contains(string(b), "phaseStartedAt") {
+		t.Fatal(string(b), err)
+	}
+	st.Probe = ProbeState{Active: true, PhaseStartedAt: now, PhasePct: 42, StartedAt: now, FinishedAt: now, Phase: "ping", Cooldown: 42}
 	st.Switches = []RouteSwitch{{At: now, Bucket: "M", From: "a", To: "b", Reason: "weight"}}
 	st.Restart.StartedAt = now
 	var old struct{ Total uint64 }
@@ -157,5 +160,23 @@ func TestDoctorCacheBundle(t *testing.T) {
 	}
 	if r = call("GET", "doctor"); strings.Contains(r.Body.String(), "sk-test-0000") {
 		t.Fatal("leak")
+	}
+}
+
+func TestProbePhasePercent(t *testing.T) {
+	var p ProbeState
+	if err := json.Unmarshal([]byte(`{"active":true,"phase":"upload","completed":3,"total":5}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.PhasePercent() != 60 {
+		t.Fatal(p)
+	}
+	p.PhasePct = 42
+	if p.PhasePercent() != 42 {
+		t.Fatal("explicit progress must take precedence", p)
+	}
+	p.PhasePct, p.Total = 0, 0
+	if p.PhasePercent() != 0 {
+		t.Fatal(p)
 	}
 }

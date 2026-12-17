@@ -32,6 +32,8 @@ func TestPBPhases(t *testing.T) {
 		var starts []time.Time
 		r := &Runner{Pool: p, Stats: stats.New(c.Routing), Config: func() core.Config { return c }}
 		seen := map[string]int{}
+		var started time.Time
+		phaseStarts := map[string]time.Time{}
 		for i := range 4 {
 			g := &netsim.Gateway{Link: netsim.Link{Latency: 5 * time.Millisecond, UpBps: 8 << 20}, Handler: http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 				mu.Lock()
@@ -46,16 +48,26 @@ func TestPBPhases(t *testing.T) {
 				if !v.Active || v.Phase != phase || v.Scope != "startup" || v.StartedAt.IsZero() || v.Total != 4 || v.Completed < seen[phase] || v.Completed >= v.Total {
 					t.Errorf("progress %+v expected %s", v, phase)
 				}
+				if started.IsZero() {
+					started = v.StartedAt
+				}
+				if at, ok := phaseStarts[phase]; !ok {
+					phaseStarts[phase] = v.PhaseStartedAt
+				} else if at != v.PhaseStartedAt {
+					t.Errorf("phase clock reset: %+v", v)
+				}
+				if v.StartedAt != started || v.PhaseStartedAt.Before(started) || v.PhasePct != v.Completed*100/4 {
+					t.Errorf("phase progress: %+v", v)
+				}
 				seen[phase] = v.Completed
 				mu.Unlock()
-				r := req
-				if r.Method != "POST" || r.URL.Path != Path || r.ContentLength < 0 || r.Header.Get("Authorization") != "" || r.UserAgent() != "" {
+				if req.Method != "POST" || req.URL.Path != Path || req.ContentLength < 0 || req.Header.Get("Authorization") != "" || req.UserAgent() != "" {
 					t.Error("invalid anonymous probe")
 				}
 				rw.Header().Set("Server-Timing", "gw;dur=0")
 				mu.Lock()
-				if r.URL.Query().Get("mode") == "upload" {
-					if r.ContentLength > 0 {
+				if req.URL.Query().Get("mode") == "upload" {
+					if req.ContentLength > 0 {
 						if ongoing != 0 || streams != 0 || pings != 8 {
 							t.Error("overlapping upload")
 						}
@@ -69,7 +81,7 @@ func TestPBPhases(t *testing.T) {
 						pings++
 					}
 					mu.Unlock()
-					fmt.Fprintf(rw, `{"probe":"upload","received_bytes":%d}`, r.ContentLength)
+					fmt.Fprintf(rw, `{"probe":"upload","received_bytes":%d}`, req.ContentLength)
 					return
 				}
 				if ongoing != 0 || uploads != 4 {
@@ -82,6 +94,11 @@ func TestPBPhases(t *testing.T) {
 				for i := range 4 {
 					if i > 0 {
 						time.Sleep(50 * time.Millisecond)
+						// All four streams have delivered i frames, none has finished.
+						v := r.Progress()
+						if v.Completed != 0 || v.PhasePct != min(99, i*100/3) {
+							t.Errorf("after %d frames per stream: %+v", i, v)
+						}
 					}
 					event := "probe"
 					if i == 3 {
@@ -100,6 +117,9 @@ func TestPBPhases(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		if !phaseStarts["sse"].After(phaseStarts["upload"]) || !phaseStarts["upload"].After(phaseStarts["ping"]) {
+			t.Fatal(phaseStarts)
+		}
 		if streams != 4 || starts[3].Sub(starts[0]) > 50*time.Millisecond {
 			t.Fatal(pings, uploads, streams, starts)
 		}
@@ -154,7 +174,7 @@ func TestPBPausesAndDeferral(t *testing.T) {
 				t.Fatal("busy", g.Ledger())
 			}
 		}
-		if _, ok := readStream(strings.NewReader("event: done\ndata: {\"seq\":600,\"t_ms\":0}\n\n"), c.Probe); ok {
+		if _, ok := readStream(strings.NewReader("event: done\ndata: {\"seq\":600,\"t_ms\":0}\n\n"), c.Probe, nil); ok {
 			t.Fatal("accepted gap")
 		}
 	})
@@ -250,5 +270,39 @@ func TestTriggerAllWidensSubset(t *testing.T) {
 	s.mu.Unlock()
 	if ids != nil {
 		t.Fatalf("expected all-endpoints (nil), got %v", ids)
+	}
+}
+
+func TestStreamProgressResets(t *testing.T) {
+	var r Runner
+	for range 2 {
+		r.publish(Progress{Active: true, Phase: "sse", Total: 2}, 600)
+		check := func(completed, pct int) {
+			t.Helper()
+			if p := r.Progress(); p.Completed != completed || p.Total != 2 || p.PhasePct != pct {
+				t.Fatalf("want %d completed and %d%%, got %+v", completed, pct, p)
+			}
+		}
+		check(0, 0)
+		r.frames.Add(600)
+		check(0, 50)
+		r.completed()
+		check(1, 50)
+		r.frames.Add(600)
+		check(1, 99)
+		r.completed()
+		check(2, 100)
+	}
+}
+
+func TestProgressWithoutTotals(t *testing.T) {
+	r := Runner{progress: Progress{Active: true, Phase: "sse", Total: 1}}
+	if p := r.Progress(); p.PhasePct != 0 {
+		t.Fatal(p)
+	}
+	r.publish(Progress{Active: true, Phase: "ping"}, 0)
+	r.completed()
+	if p := r.Progress(); p.PhasePct != 0 || p.Completed != 0 {
+		t.Fatal(p)
 	}
 }

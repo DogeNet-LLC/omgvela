@@ -207,6 +207,7 @@ func TestWizardLayoutAndNavigation(t *testing.T) {
 func TestWelcomeSteps(t *testing.T) {
 	m := fixture(t, i18n.EnUS, 80, 24)
 	m.welcoming = true
+	m.eps[1].RTT = 0
 	c := m.cat.Onboard
 	if press(m, "enter"); !strings.Contains(view(m), c.Welcome) {
 		t.Fatal("dismissed before the route was ready", view(m))
@@ -219,15 +220,38 @@ func TestWelcomeSteps(t *testing.T) {
 		t.Fatal("a slow start can be skipped", view(m))
 	}
 	m.welcoming = true
-	m.status.Probe.FinishedAt = fixed
-	if !strings.Contains(view(m), c.ReadyTitle) {
+	m.started = fixed.Add(-2 * time.Second)
+	m.status.Probe = control.ProbeState{Active: true, Phase: "upload", Total: 5}
+	if m.ready() || !strings.Contains(view(m), "✓ ping  ·  upload") {
+		t.Fatal("unmeasured primary", view(m))
+	}
+	// A local tunnel can complete TCP before the first probe response.
+	m.eps[1].RTT, m.eps[1].LastProbe = 1, time.Time{}
+	if press(m, "enter"); !m.welcoming || m.ready() || strings.Contains(view(m), c.ReadyTitle) {
+		t.Fatal("TCP handshake exposed ready actions", view(m))
+	}
+	m.eps[1].RTT, m.eps[1].LastProbe = 39, fixed
+	if !m.ready() || m.probed() || !strings.Contains(view(m), c.ReadyTitle) {
 		t.Fatal(view(m))
+	}
+	m.status.Probe.Phase = "sse"
+	m.status.Probe.PhasePct = 42
+	m.status.Probe.PhaseStartedAt = fixed.Add(-13 * time.Second)
+	v := view(m)
+	for _, want := range []string{c.ReadyTitle, m.status.BaseURL, c.HintOpen, "3/3 stream", "████████░", "42%", "0/5", "13s"} {
+		if !strings.Contains(v, want) {
+			t.Fatal(want, v)
+		}
+	}
+	m.Update(spinMsg{})
+	if !m.spinning || view(m) == v {
+		t.Fatal("animation stopped while ready")
 	}
 	press(m, "s", "enter")
 	if v := view(m); !strings.Contains(line(m, 1), "[1 Overview]") || !strings.Contains(v, "[s] 2/5") {
 		t.Fatal(v)
 	}
-	// Ready needs a config revision and a medium route as well as a probe.
+	// A measurement only suffices with a revision and a medium route.
 	m.welcoming = true
 	m.status.Revision = 0
 	if strings.Contains(view(m), c.ReadyTitle) {
@@ -249,18 +273,21 @@ func TestWelcomeNotes(t *testing.T) {
 	for _, state := range []string{"pending", "active", "completed", "no RTT"} {
 		var want []string
 		switch state {
+		case "pending":
+			m.status.Probe.Pending = true
+			want = []string{m.cat.Endpoints.Queued, "████░"}
 		case "active":
-			m.status.Probe = control.ProbeState{Active: true, Completed: 2, Total: 5}
-			want = []string{"2/5"}
+			m.status.Probe = control.ProbeState{Active: true, Phase: "ping", PhasePct: 40, Completed: 2, Total: 5}
+			want = []string{"1/3 ping", "2/5", "40%", "████████░"}
 		case "completed":
 			m.status.Revision = 25
 			m.status.Primaries[1] = m.eps[0].ID
 			m.status.Probe = control.ProbeState{Completed: 5, Total: 5, FinishedAt: fixed}
-			want = []string{"r25", "5/5", "· 38 ms"}
+			want = []string{"r25", "5/5", "· 38 ms", "✓ " + m.cat.Onboard.StepProbe}
 		case "no RTT":
 			m.status.Probe = control.ProbeState{FinishedAt: fixed}
 			m.eps[0].RTT = 0
-			want = []string{"12/12", m.eps[0].Label}
+			want = []string{"12/12", m.eps[0].Label, m.cat.Onboard.ReadyTitle}
 		}
 		view := m.View()
 		for _, s := range []string{"0/0", "r0", "· 0 ms"} {
@@ -358,5 +385,108 @@ func TestWizardFailureCause(t *testing.T) {
 	m.Update(saveMsg{err: errors.New("refused sk-test-0000")})
 	if strings.Contains(wizardView(m), "sk-test") {
 		t.Fatal("error exposed the key")
+	}
+}
+
+func TestWelcomeProbeLayout(t *testing.T) {
+	for _, l := range i18n.Locales {
+		for _, sz := range append([][2]int{{60, 16}, {80, 16}, {80, 17}, {80, 18}, {80, 19}, {80, 20}}, sizes...) {
+			m := fixture(t, l, sz[0], sz[1])
+			m.welcoming = true
+			m.status.Probe = control.ProbeState{Active: true, Phase: "upload", Completed: 3, Total: 12, PhasePct: 25}
+			for i := range 5 {
+				m.snippet = i
+				v := m.View()
+				frameCheck(t, v, m.width, m.height)
+				zonesCheck(t, m)
+				for _, want := range []string{m.cat.Onboard.ReadyTitle, m.cat.Onboard.StepProbe, "2/3 " + m.cat.Phase("upload"), "25%", "3/12", "0s", m.status.BaseURL, m.cat.Onboard.HintOpen, m.cat.Keys.CopyURL, m.cat.Keys.CopySnippet, m.cat.Keys.NextSnippet} {
+					if !strings.Contains(v, want) {
+						t.Fatalf("%s %v missing %q\n%s", l, sz, want, v)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestProbeAnimation(t *testing.T) {
+	m := fixture(t, i18n.EnUS, 80, 24)
+	m.welcoming = true
+	m.status.Revision = 0
+	if !strings.Contains(view(m), "████░") {
+		t.Fatal(view(m))
+	}
+	m.Update(spinMsg{})
+	if !strings.Contains(view(m), "░████░") {
+		t.Fatal(view(m))
+	}
+	m.welcoming = false
+	m.status.Probe.Pending = true
+	m.Update(spinMsg{})
+	if !m.spinning {
+		t.Fatal("pending animation stopped")
+	}
+	m.status.Probe = control.ProbeState{Active: true, Phase: "sse", Total: 5}
+	m.tab = 2
+	a := view(m)
+	m.Update(spinMsg{})
+	b := view(m)
+	if !strings.Contains(a, "░░████░") || !strings.Contains(b, "░░░████░") || !strings.Contains(line(m, 0), "stream 0/5") {
+		t.Fatal(a, b)
+	}
+	m.status.Probe.PhasePct = 42
+	if !strings.Contains(view(m), "██████░░░░░░░░") || !strings.Contains(line(m, 0), "stream 42%") {
+		t.Fatal(view(m))
+	}
+	m.status.Probe = control.ProbeState{FinishedAt: fixed}
+	m.Update(spinMsg{})
+	if m.spinning {
+		t.Fatal("still spinning after completion")
+	}
+}
+
+func TestWelcomeAfterBootstrapProbe(t *testing.T) {
+	m := fixture(t, i18n.EnUS, 80, 24)
+	m.welcoming = true
+	m.status.Revision = 0
+	m.status.Probe.FinishedAt = fixed
+	if m.ready() || m.spin() == nil {
+		t.Fatal("waiting for configuration must animate")
+	}
+	before := view(m)
+	_, cmd := m.Update(spinMsg{})
+	if cmd == nil || !m.spinning || view(m) == before || !strings.Contains(view(m), "░████░") {
+		t.Fatal("animation stopped after bootstrap probe", view(m))
+	}
+	m.status.Revision = 1
+	m.Update(spinMsg{})
+	if m.spinning || !m.ready() {
+		t.Fatal("animation continued after setup completed")
+	}
+}
+
+func TestLegacyProbeProgress(t *testing.T) {
+	m := fixture(t, i18n.EnUS, 80, 24)
+	m.status.Probe = control.ProbeState{Active: true, Phase: "upload", Completed: 3, Total: 5}
+	m.welcoming = true
+	if v := view(m); !strings.Contains(v, "60%") || !strings.Contains(v, "3/5") || !strings.Contains(v, "████████████░░░░░░░░") {
+		t.Fatal(v)
+	}
+	m.welcoming = false
+	m.tab = 2
+	v := view(m)
+	if !strings.Contains(line(m, 0), "upload 60%") || !strings.Contains(line(m, m.top), "3/5 ████████░░░░░░  60%") {
+		t.Fatal(v)
+	}
+}
+
+func TestProbeBarNarrow(t *testing.T) {
+	m := fixture(t, i18n.EnUS, 80, 24)
+	for _, n := range []int{-1, 0, 1, 2} {
+		for _, pct := range []int{0, 60} {
+			if got := width(m.probeBar(pct, n)); got != choose(n < 2, 0, n) {
+				t.Fatal(n, pct, got)
+			}
+		}
 	}
 }

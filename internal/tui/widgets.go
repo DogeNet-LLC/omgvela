@@ -39,6 +39,23 @@ func (t theme) bar(v, total float64, n int, empty string) string {
 	return strings.Repeat(t.g("█"), k) + strings.Repeat(t.g(empty), n-k)
 }
 
+// probeBar bounces a short highlight until the first percentage arrives.
+func (m *Model) probeBar(pct, n int) string {
+	if n < 2 {
+		return ""
+	}
+	offset, filled := 0, clamp((pct*n+50)/100, 1, n)
+	if pct == 0 {
+		filled = min(4, n-1)
+		span := n - filled
+		offset = m.frameID % (2 * span)
+		offset = min(offset, 2*span-offset)
+	}
+	empty := func(k int) string { return m.muted.Render(strings.Repeat(m.g("░"), k)) }
+	full := choose(m.ascii, "=", m.g("█"))
+	return empty(offset) + m.accent.Render(strings.Repeat(full, filled)) + empty(n-offset-filled)
+}
+
 func (m *Model) rowLine(s string, selected bool) string {
 	if selected {
 		return m.selectLine(m.g("▸ ") + s)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DogeNet-LLC/omgvela/internal/control"
@@ -127,4 +128,41 @@ func TestDoctorAndLanguage(t *testing.T) {
 	h.report.Fail = 1
 	h.report.Checks = []control.DoctorCheck{{ID: "version", Group: "local", Status: "fail", Code: "incompatible", Params: map[string]string{"service": "2.0.0"}}}
 	invoke(t, e, 1, "doctor")
+}
+
+func TestProbeLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := env(&host{})
+		p := control.ProbeState{Active: true, Phase: "sse", PhasePct: 42, Total: 5, StartedAt: time.Now().Add(-time.Minute), PhaseStartedAt: time.Now().Add(-13 * time.Second)}
+		t.Setenv("TERM", "xterm")
+		t.Setenv("LC_ALL", "en_US.UTF-8")
+		t.Setenv("OMGVELA_ASCII", "0")
+		for _, l := range i18n.Locales {
+			e.Cat = i18n.For(l)
+			for _, w := range []int{12, 32, 72} {
+				e.Width = w
+				line := e.probeLine(p, 0, time.Now())
+				checkWidth(t, line, w-1)
+				if w >= 32 {
+					for _, want := range []string{e.Cat.Phase("sse"), "42%", "13s", "0/5", "█", "░"} {
+						if !strings.Contains(line, want) {
+							t.Fatal(l, w, line)
+						}
+					}
+				}
+			}
+		}
+		e.Cat = i18n.For(i18n.EnUS)
+		t.Setenv("OMGVELA_ASCII", "1")
+		p.PhasePct = 0
+		p.Completed = 3
+		if line := e.probeLine(p, 0, time.Now()); !strings.Contains(line, "60% 3/5") || !strings.Contains(line, "============--------") {
+			t.Fatal(line)
+		}
+		p.Completed = 0
+		a, b := e.probeLine(p, 0, time.Now()), e.probeLine(p, 1, time.Now())
+		if a[1:] == b[1:] || !strings.Contains(a, "===-") || strings.IndexFunc(a+b, func(r rune) bool { return r > 127 }) >= 0 {
+			t.Fatal(a, b)
+		}
+	})
 }

@@ -24,15 +24,26 @@ const (
 )
 
 type ProbeState struct {
-	Active     bool      `json:"active"`
-	Phase      string    `json:"phase"`           // idle | ping | upload | sse
-	Scope      string    `json:"scope,omitempty"` // startup | periodic | degraded | added | network | manual
-	Completed  int       `json:"completed"`
-	Total      int       `json:"total"`
-	StartedAt  time.Time `json:"startedAt,omitzero"`
-	FinishedAt time.Time `json:"finishedAt,omitzero"`       // last completed non-recovery run
-	Pending    bool      `json:"pending,omitempty"`         // a non-recovery run is queued
-	Cooldown   int       `json:"cooldownSeconds,omitempty"` // manual-probe cooldown remaining
+	Active         bool      `json:"active"`
+	Phase          string    `json:"phase"`           // idle | ping | upload | sse
+	Scope          string    `json:"scope,omitempty"` // startup | periodic | degraded | added | network | manual
+	Completed      int       `json:"completed"`
+	Total          int       `json:"total"`
+	PhasePct       int       `json:"phasePct,omitempty"`
+	PhaseStartedAt time.Time `json:"phaseStartedAt,omitzero"`
+	StartedAt      time.Time `json:"startedAt,omitzero"`
+	FinishedAt     time.Time `json:"finishedAt,omitzero"`       // last completed non-recovery run
+	Pending        bool      `json:"pending,omitempty"`         // a non-recovery run is queued
+	Cooldown       int       `json:"cooldownSeconds,omitempty"` // manual-probe cooldown remaining
+}
+
+// PhasePercent falls back to endpoint counts for older protocol 1 daemons.
+func (p ProbeState) PhasePercent() int {
+	pct := p.PhasePct
+	if pct == 0 && p.Completed > 0 && p.Total > 0 {
+		pct = p.Completed * 100 / p.Total
+	}
+	return min(100, max(0, pct))
 }
 
 type RouteSwitch struct {

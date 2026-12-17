@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -477,33 +479,92 @@ func (m *wizard) View() string {
 func (m *Model) probed() bool { return !m.status.Probe.FinishedAt.IsZero() }
 
 func (m *Model) ready() bool {
-	return m.probed() && m.status.Revision > 0 && m.status.Primaries[1] != ""
+	s := m.status
+	id := s.Primaries[1]
+	if s.Revision == 0 || id == "" {
+		return false
+	}
+	ep := m.ep(id)
+	return m.probed() || (!ep.LastProbe.IsZero() && ep.RTT > 0)
 }
 
 func (m *Model) slow() bool { return m.now().Sub(m.started) >= 20*time.Second }
 
+var probePhases = []string{"ping", "upload", "sse"}
+
+func (m *Model) probeNote(w int) string {
+	p := m.status.Probe
+	counts := ""
+	if p.Total > 0 {
+		counts = fmt.Sprintf("%d/%d", p.Completed, p.Total)
+	}
+	if m.probed() {
+		if counts == "" && len(m.eps) > 0 {
+			counts = fmt.Sprintf("%d/%d", len(m.eps), len(m.eps))
+		}
+		return counts
+	}
+	if !p.Active {
+		return choose(p.Pending, m.cat.Endpoints.Queued, counts)
+	}
+	phase := clean(m.cat.Phase(p.Phase))
+	if i := slices.Index(probePhases, p.Phase); i >= 0 {
+		phase = fmt.Sprintf("%d/3 %s", i+1, phase)
+	}
+	start := cmp.Or(p.PhaseStartedAt, p.StartedAt, m.started)
+	elapsed := max(0, int(m.now().Sub(start).Seconds()))
+	pct := p.PhasePercent()
+	tail := fmt.Sprintf(" %3d%%  %s · %ds", pct, counts, elapsed)
+	if width(phase+tail)+21 > w {
+		tail = fmt.Sprintf(" %d%% %s %ds", pct, counts, elapsed)
+	}
+	n := clamp(w-width(phase+tail)-1, 4, 20)
+	return phase + " " + m.probeBar(pct, n) + tail
+}
+
+// Before the connection card appears, show what remains in the probe.
+func (m *Model) probePipeline() string {
+	p := m.status.Probe
+	stage := slices.Index(probePhases, p.Phase)
+	if !p.Active || stage < 0 {
+		return m.probeBar(0, 20) + "  " + dur(m.now().Sub(m.started))
+	}
+	var labels []string
+	for i, code := range probePhases {
+		label := m.cat.Phase(code)
+		switch {
+		case i < stage:
+			label = m.ok.Render(m.g("✓ ") + label)
+		case i == stage:
+			label = label + " " + m.probeBar(0, 12)
+		default:
+			label = m.muted.Render(label)
+		}
+		labels = append(labels, label)
+	}
+	return strings.Join(labels, m.g("  ·  "))
+}
+
 func (m *Model) welcome(w, h int) string {
 	c, s := m.cat.Onboard, m.status
-	inner := min(w-6, 96)
+	inner := min(w, clamp(w-6, 73, 96))
 	x := (w - inner) / 2
-	title := choose(m.ready(), c.ReadyTitle, c.Welcome)
-	out := []string{"", m.stepLine(m.cat, 4, inner), "", m.accent.Render(title), ""}
+	ready, probed := m.ready(), m.probed()
+	title := choose(ready, c.ReadyTitle, c.Welcome)
+	out := []string{m.stepLine(m.cat, 4, inner), "", m.accent.Render(title), ""}
+	if h >= 19 {
+		out = append([]string{""}, out...)
+	}
+	labelWidth := max(width(c.StepConfig), width(c.StepProbe), width(c.StepRoute)) + 2
 	step := func(label string, done bool, note string) {
-		out = append(out, choose(done, m.ok.Render("✓"), m.spinner(m.frameID))+" "+fit(label, 30)+note)
+		out = append(out, choose(done, m.ok.Render("✓"), m.spinner(m.frameID))+" "+fit(label, labelWidth)+note)
 	}
 	revision := ""
 	if s.Revision > 0 {
 		revision = fmt.Sprintf("r%d", s.Revision)
 	}
 	step(c.StepConfig, s.Revision > 0, revision)
-	probed := m.probed()
-	counts := ""
-	if s.Probe.Total > 0 {
-		counts = fmt.Sprintf("%d/%d", s.Probe.Completed, s.Probe.Total)
-	} else if probed && len(m.eps) > 0 {
-		counts = fmt.Sprintf("%d/%d", len(m.eps), len(m.eps))
-	}
-	step(c.StepProbe, probed, counts)
+	step(c.StepProbe, probed, m.probeNote(inner-labelWidth-2))
 	route := ""
 	if id := s.Primaries[1]; id != "" {
 		best := m.ep(id)
@@ -514,13 +575,24 @@ func (m *Model) welcome(w, h int) string {
 	}
 	step(c.StepRoute, s.Primaries[1] != "", route)
 	out = append(out, "")
-	if m.ready() {
+	if ready {
 		out = append(out, m.connection(inner, x, len(out), c.ReadyBody)...)
 		k := m.cat.Keys
-		out = append(out, "")
-		out = append(out, wrap(c.HintOpen+" · c "+k.CopyURL+" · y "+k.CopySnippet+" · s "+k.NextSnippet, inner)...)
-	} else if m.slow() {
-		out = append(out, wrap(c.Slow, w-3)...)
+		first := c.HintOpen + " · c " + k.CopyURL
+		second := "y " + k.CopySnippet + " · s " + k.NextSnippet
+		hints := []string{first + " · " + second}
+		if width(hints[0]) > inner {
+			hints = []string{first, second}
+		}
+		if len(out)+len(hints) < h-1 {
+			out = append(out, "")
+		}
+		out = append(out, hints...)
+	} else {
+		out = append(out, "  "+m.probePipeline(), "")
+		if m.slow() {
+			out = append(out, wrap(c.Slow, w-x)...)
+		}
 	}
 	for i := range out {
 		out[i] = spaces(x) + out[i]

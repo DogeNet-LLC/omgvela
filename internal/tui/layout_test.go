@@ -126,6 +126,9 @@ var scenes = []struct {
 	{"probing", "3", func(m *Model) {
 		m.status.Probe = control.ProbeState{Active: true, Phase: "upload", Completed: 3, Total: 12}
 	}},
+	{"streaming", "3", func(m *Model) {
+		m.status.Probe = control.ProbeState{Active: true, Phase: "sse", PhasePct: 42, Total: 5}
+	}},
 	{"queued", "3", func(m *Model) { m.status.Probe.Pending = true }},
 	{"draining", "5", func(m *Model) { m.status.Restart = control.Progress{State: "draining"} }},
 	{"endpoint detail", "3 enter", nil},
@@ -237,6 +240,29 @@ func TestASCIIGlyphs(t *testing.T) {
 		m.eps[i].Label = "a.example.test"
 		m.eps[i].Region = "JP"
 	}
+	for _, pct := range []int{0, 42} {
+		m.status.Probe = control.ProbeState{Active: true, Phase: "sse", PhasePct: pct, Total: 5}
+		for _, welcome := range []bool{true, false} {
+			m.welcoming, m.tab = welcome, 2
+			v := m.View()
+			frameCheck(t, v, 80, 24)
+			if strings.IndexFunc(v, func(r rune) bool { return r > 127 }) >= 0 || !strings.Contains(v, "===-") {
+				t.Fatal(v)
+			}
+		}
+	}
+	// Exercise the pre-ready pipeline, including completed phase markers.
+	m.welcoming = true
+	m.eps[1].LastProbe = time.Time{}
+	if pipeline := m.probePipeline(); strings.IndexFunc(pipeline, func(r rune) bool { return r > 127 }) >= 0 || !strings.Contains(pipeline, "+ ping  .  + upload") {
+		t.Fatal(pipeline)
+	}
+	if v := m.View(); strings.IndexFunc(v, func(r rune) bool { return r > 127 }) >= 0 || !strings.Contains(v, "+ ping  .  + upload") {
+		t.Fatal(v)
+	}
+	m.welcoming = false
+	m.eps[1].LastProbe = fixed
+	m.status.Probe = control.ProbeState{}
 	for i := range 6 {
 		m.tab = i
 		v := m.View()
@@ -264,6 +290,18 @@ func TestOverviewGolden(t *testing.T) {
 		b, e := os.ReadFile(path)
 		if e != nil || strings.ReplaceAll(string(b), "\r\n", "\n") != v {
 			t.Fatalf("%s %v\n%s", l, e, v)
+		}
+	}
+}
+
+func TestEndpointEstimateLine(t *testing.T) {
+	for _, l := range i18n.Locales {
+		m := fixture(t, l, 140, 40)
+		ep := m.eps[0]
+		ep.Estimate = [3]int{8030, 8120, 9580}
+		card := strings.Join(m.epDetail(ep, 40), "\n")
+		if !strings.Contains(card, "S 8.03s  M 8.12s  L 9.58s") {
+			t.Fatal(l, card)
 		}
 	}
 }

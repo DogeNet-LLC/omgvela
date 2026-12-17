@@ -32,7 +32,11 @@ func (m *Model) header(w int) string {
 	p := s.Probe
 	probe := ""
 	if p.Active {
-		probe = fmt.Sprintf("%s %s %d/%d", m.spinner(m.frameID), clean(m.cat.Phase(p.Phase)), p.Completed, p.Total)
+		progress := fmt.Sprintf("%d/%d", p.Completed, p.Total)
+		if pct := p.PhasePercent(); pct > 0 {
+			progress = fmt.Sprintf("%d%%", pct)
+		}
+		probe = m.spinner(m.frameID) + " " + clean(m.cat.Phase(p.Phase)) + " " + progress
 	} else if p.Pending {
 		probe = m.cat.Endpoints.Queued
 	}

@@ -32,11 +32,15 @@ func (m *Model) connection(w, x, y int, title string) []string {
 	}
 	label := fmt.Sprintf("[s] %d/5", m.snippet+1)
 	copy := "[c] " + m.cat.Keys.CopyURL
+	url := clean(m.status.BaseURL)
+	if width(url+copy+label)+3 > w-4 {
+		copy = "[c]"
+	}
 	hints := copy + "  " + label
 	start := x + w - 2 - width(hints)
 	m.zone(start, y+1, width(copy), m.pressing("c"))
 	m.zone(start+width(copy)+2, y+1, width(label), m.pressing("s"))
-	body := []string{spread(m.accent.Render(clean(m.status.BaseURL)), hints, w-4)}
+	body := []string{spread(m.accent.Render(url), hints, w-4)}
 	if m.snippet == 4 && m.standard() {
 		name += " ~/.codex/config.toml"
 	}

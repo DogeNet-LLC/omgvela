@@ -272,6 +272,7 @@ func (a application) snapshot(e *engine.Engine) (control.Snapshot, []control.End
 	out.Probe = control.ProbeState{
 		Active: state.Active, Phase: state.Phase, Scope: state.Scope,
 		Completed: state.Completed, Total: state.Total,
+		PhasePct: state.PhasePct, PhaseStartedAt: state.PhaseStartedAt,
 		StartedAt: state.StartedAt, FinishedAt: state.FinishedAt,
 		Pending: state.Pending, Cooldown: int(math.Ceil(state.Cooldown.Seconds())),
 	}

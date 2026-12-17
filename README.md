@@ -1,6 +1,6 @@
 # OhMyGPT Vela
 
-[简体中文](./README.zh-CN.md)
+*Languages: [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Русский](./README.ru.md)*
 
 A lightweight local proxy that automatically routes your [OhMyGPT](https://www.ohmygpt.com) API requests through the fastest, most stable server for your network.
 

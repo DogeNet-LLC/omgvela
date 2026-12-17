@@ -1,6 +1,6 @@
 # OhMyGPT Vela
 
-[English](./README.md)
+*语言：[English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Русский](./README.ru.md)*
 
 轻量级本地智能代理，自动为你的每次 [OhMyGPT](https://www.ohmygpt.com) API 请求选择当前网络下最快、最稳定的节点。
 

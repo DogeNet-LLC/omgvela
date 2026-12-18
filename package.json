@@ -1,6 +1,6 @@
 {
   "name": "omgvela",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A small local proxy that sends each OhMyGPT API request through the best endpoint for your network.",
   "type": "module",
   "bin": {
@@ -30,11 +30,11 @@
     "url": "https://github.com/DogeNet-LLC/omgvela/issues"
   },
   "optionalDependencies": {
-    "@dogenetllc/omgvela-darwin-arm64": "0.1.4",
-    "@dogenetllc/omgvela-darwin-x64": "0.1.4",
-    "@dogenetllc/omgvela-linux-arm64": "0.1.4",
-    "@dogenetllc/omgvela-linux-x64": "0.1.4",
-    "@dogenetllc/omgvela-win32-arm64": "0.1.4",
-    "@dogenetllc/omgvela-win32-x64": "0.1.4"
+    "@dogenetllc/omgvela-darwin-arm64": "0.1.5",
+    "@dogenetllc/omgvela-darwin-x64": "0.1.5",
+    "@dogenetllc/omgvela-linux-arm64": "0.1.5",
+    "@dogenetllc/omgvela-linux-x64": "0.1.5",
+    "@dogenetllc/omgvela-win32-arm64": "0.1.5",
+    "@dogenetllc/omgvela-win32-x64": "0.1.5"
   }
 }

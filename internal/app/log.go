@@ -36,6 +36,9 @@ func (l *rotatingLog) open() error {
 	if e == nil {
 		e = f.Chmod(0600)
 	}
+	if e == nil {
+		e = settings.MatchOwner(l.name)
+	}
 	if e != nil {
 		f.Close()
 		return e

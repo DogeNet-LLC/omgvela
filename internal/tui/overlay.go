@@ -62,9 +62,14 @@ func (m *Model) quit() {
 		return func() tea.Cmd { m.install = install; return tea.Quit }
 	}
 	m.welcoming = false
+	buttons := []button{{"s", c.QuitStop, stop(false)}}
+	if m.info.Supported && !m.info.Installed {
+		buttons = append(buttons, button{"i", c.QuitInstall, stop(true)})
+	}
+	buttons = append(buttons, button{"esc", c.QuitKeep, m.close})
 	m.modal = &modal{
 		view:    func(inner int) (string, []string) { return c.QuitTitle, wrap(c.QuitBody, inner) },
-		buttons: []button{{"s", c.QuitStop, stop(false)}, {"i", c.QuitInstall, stop(true)}, {"esc", c.QuitKeep, m.close}},
+		buttons: buttons,
 		exit:    true,
 	}
 }

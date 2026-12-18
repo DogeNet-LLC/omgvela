@@ -63,7 +63,7 @@ func (a application) Doctor(ctx context.Context) control.DoctorReport {
 }
 
 func (a application) FirstRun() bool {
-	return !a.manager.System && shouldOnboard(a.p.Data, service.Container(), a.ServiceInfo)
+	return shouldOnboard(a.p.Data, service.Container(), a.ServiceInfo)
 }
 
 func shouldOnboard(data string, container bool, describe func() control.ServiceInfo) bool {
@@ -156,6 +156,7 @@ func (a application) Setup(ctx context.Context) (int, error) {
 	case o.Hello != nil:
 		_, err = a.ui(ctx, *o.Hello, false, false)
 	case r.Service:
+		a.refreshPaths()
 		_, err = a.ui(ctx, r.Hello, false, true)
 	default:
 		return a.Start(cli.RunOptions{Welcome: true})

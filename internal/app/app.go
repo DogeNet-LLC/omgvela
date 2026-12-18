@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -36,6 +37,26 @@ type application struct {
 	tty                  bool
 }
 
+func useSystem(goos string, euid int, container bool, home string, hasSystemd bool) bool {
+	return goos == "linux" && euid == 0 && !container && home == "" && hasSystemd
+}
+
+func defaultSystem() bool {
+	_, err := os.Stat("/run/systemd/system")
+	return useSystem(runtime.GOOS, os.Geteuid(), service.Container(), os.Getenv("OMGVELA_HOME"), err == nil)
+}
+
+func (a *application) refreshPaths() {
+	if !a.manager.System {
+		return
+	}
+	if p, err := paths.Resolve(true); err == nil {
+		a.p = p
+		a.manager.Paths = p
+		a.client.Paths = p
+	}
+}
+
 func Main(version, commit string, args []string) int {
 	system := false
 	for i, v := range args {
@@ -44,6 +65,9 @@ func Main(version, commit string, args []string) int {
 			args = append(args[:i], args[i+1:]...)
 			break
 		}
+	}
+	if !system {
+		system = defaultSystem()
 	}
 	p, err := paths.Resolve(system)
 	if err != nil {

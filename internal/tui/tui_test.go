@@ -234,12 +234,30 @@ func TestInterrupt(t *testing.T) {
 	if !quits(press(m, "ctrl+c")) || m.install {
 		t.Fatal("second interrupt")
 	}
-	// Installing hands the running daemon over to the service.
+	// Installing hands the running daemon over to the service when supported.
 	m = fixture(t, i18n.EnUS, 80, 24)
 	m.Foreground = true
+	m.info = control.ServiceInfo{Supported: true}
 	press(m, "q")
+	if !strings.Contains(view(m), m.cat.Modal.QuitInstall) {
+		t.Fatal(view(m))
+	}
 	if !quits(press(m, "i")) || !m.install {
 		t.Fatal("handoff")
+	}
+	// When no service manager is available or a service is already installed,
+	// the quit prompt omits the install option and ignores i.
+	for _, info := range []control.ServiceInfo{{Supported: false, Why: "container"}, {Supported: true, Installed: true}} {
+		m = fixture(t, i18n.EnUS, 80, 24)
+		m.Foreground = true
+		m.info = info
+		press(m, "q")
+		if strings.Contains(view(m), m.cat.Modal.QuitInstall) {
+			t.Fatalf("%+v unexpectedly offered install:\n%s", info, view(m))
+		}
+		if quits(press(m, "i")) || m.install {
+			t.Fatalf("%+v accepted i", info)
+		}
 	}
 }
 

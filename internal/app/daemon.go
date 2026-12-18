@@ -67,6 +67,7 @@ func (a application) Start(o cli.RunOptions) (int, error) {
 	if _, err := a.Service(control.ServiceInstall); err != nil {
 		return 0, err
 	}
+	a.refreshPaths()
 	h, err := a.client.Await(a.ctx, 6*time.Second)
 	if err != nil {
 		return 0, err

@@ -106,6 +106,30 @@ func TestFirstRun(t *testing.T) {
 	}
 }
 
+func TestUseSystem(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		goos       string
+		euid       int
+		container  bool
+		home       string
+		hasSystemd bool
+		want       bool
+	}{
+		{"linux root systemd", "linux", 0, false, "", true, true},
+		{"linux non-root", "linux", 1000, false, "", true, false},
+		{"linux root container", "linux", 0, true, "", true, false},
+		{"linux root custom home", "linux", 0, false, "/tmp/custom", true, false},
+		{"linux root no systemd", "linux", 0, false, "", false, false},
+		{"darwin root", "darwin", 0, false, "", true, false},
+		{"windows", "windows", 0, false, "", true, false},
+	} {
+		if got := useSystem(tc.goos, tc.euid, tc.container, tc.home, tc.hasSystemd); got != tc.want {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestDoctorWithRunningDaemonWithoutReport(t *testing.T) {
 	port, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

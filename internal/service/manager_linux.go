@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,7 +27,13 @@ func newAdapter(m Manager) (adapter, error) {
 		return adapter{}, ErrUnsupported
 	}
 	if m.System {
+		if os.Geteuid() != 0 {
+			return adapter{}, errSystem
+		}
 		return adapter{m: m, file: filepath.Join("/etc/systemd/system", unitName)}, nil
+	}
+	if os.Geteuid() == 0 {
+		return adapter{}, errors.New("manage the system service with --system, or run as a non-root user")
 	}
 	conf, err := os.UserConfigDir()
 	if err != nil {

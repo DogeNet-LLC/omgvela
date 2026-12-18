@@ -104,9 +104,10 @@ func (m Manager) cleanup(ctx context.Context, purge bool) error {
 	bin := filepath.Join(dir, "bin")
 	if m.System {
 		sys, e := paths.Resolve(true)
-		if e != nil || os.Geteuid() != 0 || sys.Data != dir {
+		if e != nil || os.Geteuid() != 0 || (sys.Data != dir && dir != "/var/lib/omgvela") {
 			return settings.ErrPermissions
 		}
+		dir = sys.Data
 		bin = m.Dir()
 		if err := cleanBin(filepath.Join(bin, ".state")); err != nil {
 			return err

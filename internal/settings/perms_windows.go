@@ -56,3 +56,5 @@ func verify(path string, _ os.FileInfo) error {
 }
 
 func syncDir(string) error { return nil }
+
+func MatchOwner(string) error { return nil }
